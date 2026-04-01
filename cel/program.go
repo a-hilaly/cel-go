@@ -166,13 +166,53 @@ type prog struct {
 	costLimit         *uint64
 }
 
+func (e *Env) initFunctionBindings() error {
+	e.funcBindOnce.Do(func() {
+		var bindings []*functions.Overload
+		e.functionBindings = []*functions.Overload{}
+		for _, fn := range e.functions {
+			var err error
+			bindings, err = fn.Bindings()
+			if err != nil {
+				e.dispatchErr = err
+				return
+			}
+			e.functionBindings = append(e.functionBindings, bindings...)
+		}
+	})
+	return e.dispatchErr
+}
+
+func (e *Env) baseDispatcher() (interpreter.Dispatcher, error) {
+	e.dispatchOnce.Do(func() {
+		if err := e.initFunctionBindings(); err != nil {
+			e.dispatchErr = err
+			return
+		}
+		disp := interpreter.NewDispatcher()
+		if err := disp.Add(e.functionBindings...); err != nil {
+			e.dispatchErr = err
+			return
+		}
+		e.dispatcher = disp
+	})
+	if e.dispatchErr != nil {
+		return nil, e.dispatchErr
+	}
+	return e.dispatcher, nil
+}
+
 // newProgram creates a program instance with an environment, an ast, and an optional list of
 // ProgramOption values.
 //
 // If the program cannot be configured the prog will be nil, with a non-nil error response.
 func newProgram(e *Env, a *ast.AST, opts []ProgramOption) (Program, error) {
 	// Build the dispatcher, interpreter, and default program value.
-	disp := interpreter.NewDispatcher()
+	baseDisp, err := e.baseDispatcher()
+	if err != nil {
+		return nil, err
+	}
+	disp := interpreter.ExtendDispatcher(baseDisp)
 
 	// Ensure the default attribute factory is set after the adapter and provider are
 	// configured.
@@ -184,33 +224,11 @@ func newProgram(e *Env, a *ast.AST, opts []ProgramOption) (Program, error) {
 	}
 
 	// Configure the program via the ProgramOption values.
-	var err error
 	for _, opt := range opts {
 		p, err = opt(p)
 		if err != nil {
 			return nil, err
 		}
-	}
-
-	e.funcBindOnce.Do(func() {
-		var bindings []*functions.Overload
-		e.functionBindings = []*functions.Overload{}
-		for _, fn := range e.functions {
-			bindings, err = fn.Bindings()
-			if err != nil {
-				return
-			}
-			e.functionBindings = append(e.functionBindings, bindings...)
-		}
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	// Add the function bindings created via Function() options.
-	err = disp.Add(e.functionBindings...)
-	if err != nil {
-		return nil, err
 	}
 
 	// Set the attribute factory after the options have been set.

@@ -145,6 +145,9 @@ type Env struct {
 
 	funcBindOnce     sync.Once
 	functionBindings []*functions.Overload
+	dispatchOnce     sync.Once
+	dispatcher       interpreter.Dispatcher
+	dispatchErr      error
 
 	// Internal parser representation
 	prsr     *parser.Parser
